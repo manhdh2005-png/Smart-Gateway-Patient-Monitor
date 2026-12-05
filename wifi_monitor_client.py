@@ -6,7 +6,7 @@ import pandas as pd
 
 # ==================== 1. CẤU HÌNH ĐỊA CHỈ PI 5 & SOCKET ====================
 # Điền địa chỉ IP của Raspberry Pi 5
-RPI_IP = "192.168.122.33" 
+RPI_IP = "192.168.137.50" 
 
 # Cấu hình Cổng và ID cho Monitor này
 # Máy 2: Port 8081 | Máy 3: Port 8082 | Máy 4: Port 8083

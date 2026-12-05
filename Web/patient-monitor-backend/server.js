@@ -26,7 +26,6 @@ const io = new Server(server, {
 app.use(cors());
 app.use(express.json({ limit: "20mb" }));
 
-// Quản lý trạng thái sinh hiệu real-time của cả 4 Bệnh nhân
 let activePatientsMap = {};
 
 // ==================== 3. API NHẬN DỮ LIỆU FHIR TỪ PI 5 ====================
@@ -51,12 +50,11 @@ app.post("/api/v1/fhir/observations", async (req, res) => {
       fhirBundle.entry.forEach((item) => {
         const itemRes = item.resource;
         if (itemRes && itemRes.resourceType === "Observation") {
-          // Bóc tách Patient ID
           if (itemRes.subject && itemRes.subject.reference) {
             patientId = itemRes.subject.reference.replace("Patient/", "");
           }
 
-          // 🛡️ AN TOÀN CHUYỆN BÓC TÁCH INTERPRETATION (Tránh lỗi reading '0')
+          // Safe access interpretation
           if (
             Array.isArray(itemRes.interpretation) &&
             itemRes.interpretation.length > 0
@@ -73,7 +71,6 @@ app.post("/api/v1/fhir/observations", async (req, res) => {
             }
           }
 
-          // Bóc tách LOINC & Waveforms
           const codeObj =
             Array.isArray(itemRes.code?.coding) &&
             itemRes.code.coding.length > 0
@@ -94,7 +91,6 @@ app.post("/api/v1/fhir/observations", async (req, res) => {
         }
       });
 
-      // 1. Dữ liệu chuẩn bị ghi vào Supabase
       const supabaseData = {
         patient_id: patientId,
         hr_bpm: hr,
@@ -107,13 +103,15 @@ app.post("/api/v1/fhir/observations", async (req, res) => {
         timestamp: fhirBundle.timestamp || new Date().toISOString(),
       };
 
-      // 2. Cập nhật RAM cho Socket.IO
+      // 1. Cập nhật RAM & Phát Socket.IO (Real-time hiển thị Web)
       activePatientsMap[patientId] = supabaseData;
       io.emit("patient_update", supabaseData);
       io.emit("all_patients_update", Object.values(activePatientsMap));
 
-      // 3. Ghi trực tiếp vào Supabase và Bắt Log An Toàn
-      if (supabase) {
+      // 2. Kiểm tra cờ save_db từ Pi 5 để quyết định lưu Supabase
+      const shouldSaveToDb = fhirBundle.save_db || priority === "HIGH";
+
+      if (supabase && shouldSaveToDb) {
         const { data, error } = await supabase
           .from("patient_logs")
           .insert([supabaseData])
@@ -121,18 +119,13 @@ app.post("/api/v1/fhir/observations", async (req, res) => {
 
         if (error) {
           console.error(`❌ [SUPABASE ERROR] ${patientId}:`, error.message);
-        } else if (Array.isArray(data) && data.length > 0) {
-          console.log(
-            `✅ [SUPABASE SAVED SUCCESS] ${patientId} (ID: ${data[0].id})`,
-          );
         } else {
-          console.log(`✅ [SUPABASE SAVED SUCCESS] ${patientId}`);
+          const logReason =
+            priority === "HIGH" ? "🚨 EVENT EMERGENCY" : "⏱️ PERIODIC SNAPSHOT";
+          console.log(`💾 [SUPABASE SAVED - ${logReason}] ${patientId}`);
         }
       }
 
-      console.log(
-        `[${new Date().toLocaleTimeString()}] [BACKEND RECEIVED] ${patientId} | HR: ${hr} | SpO2: ${spo2}%`,
-      );
       return res.status(200).json({ status: "success", message: "Processed" });
     } else {
       return res.status(400).json({ status: "error", message: "Invalid FHIR" });
